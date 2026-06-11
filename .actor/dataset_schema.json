@@ -1,0 +1,149 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "company_name": {
+      "title": "Company Name",
+      "type": "string",
+      "description": "Company name."
+    },
+    "company_repvue_score": {
+      "title": "RepVue Score",
+      "type": "string",
+      "description": "RepVue score for the company."
+    },
+    "company_average_rating": {
+      "title": "Average Rating",
+      "type": "string",
+      "description": "Average employee rating shown on RepVue."
+    },
+    "company_ratings_count": {
+      "title": "Ratings Count",
+      "type": "integer",
+      "description": "Total number of employee ratings."
+    },
+    "review_url": {
+      "title": "Review URL",
+      "type": "string",
+      "description": "Direct review URL."
+    },
+    "review_created_at": {
+      "title": "Review Created At",
+      "type": "string",
+      "description": "Review creation timestamp."
+    },
+    "review_body": {
+      "title": "Review Body",
+      "type": "string",
+      "description": "Main review text."
+    },
+    "reviewer_role_tag": {
+      "title": "Reviewer Role",
+      "type": "string",
+      "description": "Reviewer role tag."
+    },
+    "reviewer_location_tag": {
+      "title": "Reviewer Location",
+      "type": "string",
+      "description": "Reviewer location tag."
+    },
+    "rating_average_metric_rating": {
+      "title": "Average Metric Rating",
+      "type": "number",
+      "description": "Average metric rating associated with the review."
+    },
+    "rating_user_status": {
+      "title": "Reviewer Status",
+      "type": "string",
+      "description": "Reviewer employment status."
+    },
+    "rating_verified": {
+      "title": "Verified",
+      "type": "boolean",
+      "description": "Whether the review is verified."
+    },
+    "content_categories": {
+      "title": "Content Categories",
+      "type": "array",
+      "description": "Review category tags."
+    },
+    "followup_question": {
+      "title": "Follow-up Question",
+      "type": "string",
+      "description": "Follow-up question tied to the review."
+    },
+    "followup_answer": {
+      "title": "Follow-up Answer",
+      "type": "string",
+      "description": "Follow-up answer tied to the review."
+    }
+  },
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": [
+          "company_name",
+          "company_repvue_score",
+          "company_average_rating",
+          "company_ratings_count",
+          "review_url",
+          "review_created_at",
+          "reviewer_role_tag",
+          "reviewer_location_tag",
+          "rating_average_metric_rating",
+          "rating_user_status",
+          "rating_verified"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "company_name": {
+            "label": "Company",
+            "format": "text"
+          },
+          "company_repvue_score": {
+            "label": "RepVue Score",
+            "format": "text"
+          },
+          "company_average_rating": {
+            "label": "Avg Rating",
+            "format": "text"
+          },
+          "company_ratings_count": {
+            "label": "Ratings",
+            "format": "number"
+          },
+          "review_url": {
+            "label": "Review URL",
+            "format": "link"
+          },
+          "review_created_at": {
+            "label": "Created At",
+            "format": "date"
+          },
+          "reviewer_role_tag": {
+            "label": "Role",
+            "format": "text"
+          },
+          "reviewer_location_tag": {
+            "label": "Location",
+            "format": "text"
+          },
+          "rating_average_metric_rating": {
+            "label": "Metric Rating",
+            "format": "number"
+          },
+          "rating_user_status": {
+            "label": "Status",
+            "format": "text"
+          },
+          "rating_verified": {
+            "label": "Verified",
+            "format": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

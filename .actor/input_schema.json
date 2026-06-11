@@ -1,0 +1,54 @@
+{
+  "title": "RepVue Reviews Scraper",
+  "description": "Collect public review records from RepVue company review pages. Add one or more RepVue URLs and set how many review records you want returned.",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "urls": {
+      "title": "RepVue URLs",
+      "type": "array",
+      "description": "One or more RepVue URLs. Supports company overview URLs, review listing URLs, and direct review detail URLs.",
+      "editor": "stringList",
+      "prefill": [
+        "https://www.repvue.com/companies/Solarwinds/reviews"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "results_wanted": {
+      "title": "Results wanted",
+      "type": "integer",
+      "description": "Maximum number of review records to save across the run.",
+      "minimum": 1,
+      "default": 20,
+      "prefill": 20,
+      "editor": "number"
+    },
+    "max_pages": {
+      "title": "Maximum pages",
+      "type": "integer",
+      "description": "Forward-compatible safety cap for future multi-page review payloads.",
+      "minimum": 1,
+      "default": 1,
+      "prefill": 1,
+      "editor": "number"
+    },
+    "proxyConfiguration": {
+      "title": "Proxy configuration",
+      "type": "object",
+      "description": "Residential proxies are recommended for reliable collection.",
+      "editor": "proxy",
+      "default": {
+        "useApifyProxy": true,
+        "apifyProxyGroups": [
+          "RESIDENTIAL"
+        ]
+      }
+    }
+  },
+  "required": [
+    "urls"
+  ],
+  "additionalProperties": false
+}
