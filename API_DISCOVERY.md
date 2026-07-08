@@ -1,31 +1,30 @@
 ## Selected API
 
-- **Endpoint**: `https://www.repvue.com/companies/{companySlug}/reviews` (HTML page with Next.js Flight payload)
+- **Endpoint**: `https://api.repvue.com/api/companies/{slug}` (company data) + `https://api.repvue.com/api/companies/{slug}/reviews?per_page=N&page=M` (reviews)
 - **Method**: GET
-- **Access method**: Direct HTTP with `gotScraping` — no browser needed
-- **Auth**: No account auth required
-- **Pagination**: Single SSR batch of ~50 reviews per URL. No server-side pagination via query params.
+- **Access method**: Direct HTTP with `gotScraping` — no browser, no headers, no auth
+- **Pagination**: Full pagination via `page` + `per_page` query params. Response includes `meta` object with `page`, `per_page`, `total_pages`, `total_count`, `next_page`, `prev_page`.
 - **Fields available**:
-  - Company: `id`, `slug`, `name`, `industry`, `description`, `website`, `careers_url`, `repvue_score`, `ratings_count`, `average_rating`, `verified_ratings_count`, `verified_ratings_percent`, `funding_source`, `size`, `active_jobs_count`, `has_reviews`, `has_active_jobs`, `published_status`, `last_headcount`, `logo`, `fka`, `top_percent`, `customer_claimed`, `show_job_ads`, `show_performance_metrics`, `benefits_active`, `culture_active`, `free_preview`, `indexable`, `indexable_company_salaries`, `medical`, `aged`, `published`
-  - Reviews: `id`, `slug`, `body`, `created_at`, `avatar_color`, `pinned`, `upvotes`, `vote_value`, `reviewer_role_tag`, `reviewer_location_tag`, `rating_verified`, `content_categories` (nested `id`, `category`), `followup_question`, `followup_answer`, `response`, `prompt` (nested `category`, `value`, `change`), `rating` (nested `id`, `average_metric_rating`, `created_at`, `type`, `user_color`, `user_status`)
-- **Field count**: 33+ company fields, 17+ review fields
-- **Works with**: `gotScraping` — plain HTTP with header generation
+  - Company: `id`, `slug`, `name`, `industry`, `description`, `website`, `careers_url`, `repvue_score`, `ratings_count`, `average_rating`, `verified_ratings_count`, `verified_ratings_percent`, `funding_source`, `size`, `active_jobs_count`, `has_reviews`, `has_active_jobs`, `published_status`, `quota_attainment`
+  - Reviews: `id`, `slug`, `body`, `created_at`, `avatar_color`, `pinned`, `upvotes`, `reviewer_role_tag`, `reviewer_location_tag`, `rating_verified`, `content_categories` (nested `id`, `category`), `followup_question`, `followup_answer`, `response`, `prompt` (nested `category`, `value`, `change`), `rating` (nested `id`, `average_metric_rating`, `created_at`, `type`, `user_color`, `user_status`)
+- **Field count**: 20+ company fields, 21+ review fields
+- **Works with**: Plain HTTP request — no headers or fingerprinting needed
 
 ## Why this source was selected
 
-- **Direct HTTP works**: `gotScraping` with proper header generation (Firefox 120+, Windows desktop) bypasses Vercel edge security
-- **No browser needed**: Eliminates Playwright entirely, reducing Docker image size, memory, and startup time
-- **Rich data**: 50 reviews per page with all company metadata and nested review fields
-- **Stable**: SSR Flight payload is always present on review page responses
+- **Direct API**: Clean JSON REST API returns all data in structured format — no HTML parsing, no Flight payload extraction, no browser needed
+- **No auth required**: Public API, no tokens, no cookies, no rate limiting observed
+- **Fast**: Single request fetches up to 100 reviews; all 74 SolarWinds reviews in one call
+- **Full pagination**: `total_pages`, `next_page` support allows complete dataset retrieval
+- **Lightweight**: Docker image uses `apify/actor-node:24` (~150MB vs 1.5GB with Playwright)
 
 ## Rejected candidates
 
-- **URLScan / public API**: No public REST or GraphQL endpoint found for review data
-- **Browser-based Playwright**: Returns 429 due to Vercel challenge detection; also slower and heavier
-- **Pagination via `?page=N`**: Returns page HTML but without review Flight data — reviews are client-fetched beyond page 1
+- **Playwright/HTML scraping**: Returns 429 from Vercel edge security on all requests. Slower, heavier.
+- **Flight payload extraction** (`self.__next_f.push`): Works but limited to ~50 reviews per page; requires HTML parsing; fragile against RSC format changes.
 
 ## Runtime decision
 
-- **No Playwright**: `gotScraping` with `headerGeneratorOptions` for Firefox/Windows fingerprint consistently returns 200
-- **Flight payload extraction**: Parse `self.__next_f.push(...)` from the HTML to extract structured company + reviews JSON
-- **Per-URL limit**: Each URL returns ~50 reviews max. `results_wanted` caps the total across all URLs.
+- **No Playwright, no browser**: `gotScraping` on plain URLs works with zero configuration
+- **REST API**: Direct JSON endpoints for both company metadata and paginated reviews
+- **Per-URL limit**: `results_wanted` caps total across all URLs. `per_page=100` gets all reviews in 1-2 pages for most companies.

@@ -2,6 +2,7 @@ import { Actor, log } from 'apify';
 import { gotScraping } from 'got-scraping';
 
 const DEFAULT_RESULTS_WANTED = 20;
+const API_PER_PAGE = 100;
 
 await Actor.init();
 
@@ -132,142 +133,6 @@ function buildReviewRecord({ company, review, requestInfo }) {
     return cleanupValue(record);
 }
 
-function extractJsonBlock(text, marker, openChar, closeChar) {
-    const start = text.indexOf(marker);
-    if (start < 0) return null;
-
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let end = -1;
-
-    for (let i = start + marker.length - 1; i < text.length; i++) {
-        const char = text[i];
-
-        if (escaped) {
-            escaped = false;
-            continue;
-        }
-
-        if (char === '\\') {
-            escaped = true;
-            continue;
-        }
-
-        if (char === '"') {
-            inString = !inString;
-            continue;
-        }
-
-        if (inString) continue;
-
-        if (char === openChar) depth++;
-        if (char === closeChar) depth--;
-
-        if (depth === 0 && char === closeChar) {
-            end = i;
-            break;
-        }
-    }
-
-    if (end === -1) return null;
-    return text.slice(start + marker.length - 1, end + 1);
-}
-
-function parseFlightPayload(html) {
-    const regex = /self\.__next_f\.push\(\[.*?\]\)/gs;
-    const matches = html.matchAll(regex);
-    const pushed = [];
-
-    for (const match of matches) {
-        try {
-            const str = match[0].substring('self.__next_f.push('.length, match[0].length - 1);
-            const value = JSON.parse(str);
-            pushed.push(value);
-        } catch {
-            // Skip malformed push calls
-        }
-    }
-
-    const joined = pushed
-        .filter((v) => Array.isArray(v) && typeof v[1] === 'string')
-        .map((v) => v[1])
-        .join('');
-
-    const reviewsText = extractJsonBlock(joined, '"reviews":[', '[', ']');
-    const companyText = extractJsonBlock(joined, '"company":{', '{', '}');
-
-    if (!reviewsText || !companyText) {
-        return { ok: false };
-    }
-
-    const reviews = JSON.parse(reviewsText);
-    const company = JSON.parse(companyText);
-
-    return { ok: true, company, reviews };
-}
-
-async function fetchRepvuePage(targetUrl, proxyUrl) {
-    const MAX_RETRIES = 3;
-    let lastError;
-
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        try {
-            const response = await gotScraping({
-                url: targetUrl,
-                proxyUrl,
-                headerGeneratorOptions: {
-                    browsers: [{ name: 'firefox', minVersion: 120 }],
-                    devices: ['desktop'],
-                    operatingSystems: ['windows'],
-                },
-                timeout: { request: 30000 },
-            });
-
-            if (response.statusCode === 429) {
-                if (attempt < MAX_RETRIES) {
-                    const delay = Math.min(5000 * attempt, 15000);
-                    log.warning(`Rate limited (429) on ${targetUrl}. Retrying in ${delay}ms (attempt ${attempt}/${MAX_RETRIES})`);
-                    await new Promise((resolve) => { setTimeout(resolve, delay); });
-                    continue;
-                }
-                throw new Error(`HTTP 429 for ${targetUrl} after ${MAX_RETRIES} attempts`);
-            }
-
-            if (response.statusCode !== 200) {
-                throw new Error(`HTTP ${response.statusCode} for ${targetUrl}`);
-            }
-
-            if (response.body.includes('Vercel Security')) {
-                if (attempt < MAX_RETRIES) {
-                    const delay = Math.min(5000 * attempt, 15000);
-                    log.warning(`Vercel challenge on ${targetUrl}. Retrying in ${delay}ms (attempt ${attempt}/${MAX_RETRIES})`);
-                    await new Promise((resolve) => { setTimeout(resolve, delay); });
-                    continue;
-                }
-                throw new Error(`Vercel security challenge blocked access to ${targetUrl} after ${MAX_RETRIES} attempts`);
-            }
-
-            const payload = parseFlightPayload(response.body);
-
-            if (!payload.ok) {
-                throw new Error(`RepVue Flight payload not found in ${targetUrl}. Page length: ${response.body.length}`);
-            }
-
-            return payload;
-        } catch (err) {
-            lastError = err;
-            if (attempt < MAX_RETRIES && !err.message.includes('after ')) {
-                const delay = Math.min(5000 * attempt, 15000);
-                log.warning(`Attempt ${attempt}/${MAX_RETRIES} failed for ${targetUrl}: ${err.message}. Retrying in ${delay}ms`);
-                await new Promise((resolve) => { setTimeout(resolve, delay); });
-            }
-        }
-    }
-
-    throw lastError;
-}
-
 let runSucceeded = false;
 
 try {
@@ -278,9 +143,6 @@ try {
     const resultsWanted = Number.isFinite(Number(resultsWantedRaw))
         ? Math.max(1, Number(resultsWantedRaw))
         : DEFAULT_RESULTS_WANTED;
-    const proxyConfiguration = input.proxyConfiguration
-        ? await Actor.createProxyConfiguration(input.proxyConfiguration)
-        : undefined;
 
     const seenReviewSlugs = new Set();
     let savedCount = 0;
@@ -288,50 +150,59 @@ try {
     for (const target of normalizedTargets) {
         if (savedCount >= resultsWanted) break;
 
-        log.info(`Fetching reviews from ${target.targetUrl}`);
+        const slug = target.companySlug;
+        log.info(`Fetching company data for ${slug}`);
 
-        const proxyUrl = proxyConfiguration
-            ? await proxyConfiguration.newUrl()
-            : undefined;
+        const companyResp = await gotScraping({
+            url: `https://api.repvue.com/api/companies/${slug}`,
+            timeout: { request: 15000 },
+        });
+        const company = JSON.parse(companyResp.body);
 
-        const payload = await fetchRepvuePage(target.targetUrl, proxyUrl);
+        log.info(`Fetching reviews for ${slug}`);
+        let page = 1;
+        let totalAvailable = 0;
 
-        if (target.reviewSlug) {
-            payload.reviews = payload.reviews.filter(
-                (review) => review.slug === target.reviewSlug,
-            );
-        }
-
-        log.info(
-            `RepVue exposed ${payload.reviews.length} reviews for ${target.targetUrl}`,
-        );
-
-        const items = [];
-
-        for (const review of payload.reviews) {
-            if (savedCount >= resultsWanted) break;
-            if (!review?.slug || seenReviewSlugs.has(review.slug)) continue;
-
-            const record = buildReviewRecord({
-                company: payload.company,
-                review,
-                requestInfo: target,
+        while (page > 0 && savedCount < resultsWanted) {
+            const reviewsResp = await gotScraping({
+                url: `https://api.repvue.com/api/companies/${slug}/reviews?per_page=${API_PER_PAGE}&page=${page}`,
+                timeout: { request: 15000 },
             });
+            const data = JSON.parse(reviewsResp.body);
+            const reviews = data.reviews || [];
+            const meta = data.meta || {};
 
-            if (record) {
-                seenReviewSlugs.add(review.slug);
-                items.push(record);
-                savedCount++;
+            if (page === 1) {
+                totalAvailable = meta.total_count || reviews.length;
+                log.info(`Found ${totalAvailable} total reviews for ${slug}`);
             }
-        }
 
-        if (items.length) {
-            await Actor.pushData(items);
-            log.info(
-                `Saved ${items.length} reviews from ${target.targetUrl}. Total: ${savedCount}/${resultsWanted}`,
-            );
-        } else {
-            log.warning(`No new reviews were saved for ${target.targetUrl}`);
+            let unfiltered = reviews;
+            if (target.reviewSlug) {
+                unfiltered = reviews.filter((r) => r.slug === target.reviewSlug);
+            }
+
+            const items = [];
+
+            for (const review of unfiltered) {
+                if (savedCount >= resultsWanted) break;
+                if (!review?.slug || seenReviewSlugs.has(review.slug)) continue;
+
+                const record = buildReviewRecord({ company, review, requestInfo: target });
+                if (record) {
+                    seenReviewSlugs.add(review.slug);
+                    items.push(record);
+                    savedCount++;
+                }
+            }
+
+            if (items.length) {
+                await Actor.pushData(items);
+                log.info(`Saved ${items.length} reviews from ${slug} page ${page}. Total: ${savedCount}/${resultsWanted}`);
+            }
+
+            if (reviews.length < API_PER_PAGE || savedCount >= resultsWanted) break;
+            page = meta.next_page || (page + 1);
         }
     }
 
