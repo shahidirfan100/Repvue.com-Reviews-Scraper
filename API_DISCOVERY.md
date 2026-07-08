@@ -1,29 +1,31 @@
 ## Selected API
 
-- Endpoint: `RepVue Next.js Flight payload embedded in the review page response`
-- Access method: Browser-loaded page with Playwright Firefox, then extract structured payload from `self.__next_f.push(...)` script chunks
-- Auth: No account auth required for public company review pages
-- Pagination: The current public payload exposes a single review batch per company page; `max_pages` is kept as a forward-compatible cap
-- Fields available:
-  - Company profile metadata such as `id`, `name`, `industry`, `description`, `website`, `careers_url`, `repvue_score`, `ratings_count`, `verified_ratings_count`, `verified_ratings_percent`, `quota_attainment`, `funding_source`, `size`
-  - Review objects such as `id`, `slug`, `body`, `created_at`, `content_categories`, `followup_question`, `followup_answer`, `prompt`, `rating_verified`, `reviewer_role_tag`, `reviewer_location_tag`, `upvotes`
-  - Nested rating metadata such as `average_metric_rating`, `created_at`, `type`, `user_color`, `user_status`
-- Fields missing in the original actor:
-  - All RepVue review fields and company review metadata, because the original project was still scraping Remote.co jobs
-- Field count: 30+ useful output fields
+- **Endpoint**: `https://www.repvue.com/companies/{companySlug}/reviews` (HTML page with Next.js Flight payload)
+- **Method**: GET
+- **Access method**: Direct HTTP with `gotScraping` — no browser needed
+- **Auth**: No account auth required
+- **Pagination**: Single SSR batch of ~50 reviews per URL. No server-side pagination via query params.
+- **Fields available**:
+  - Company: `id`, `slug`, `name`, `industry`, `description`, `website`, `careers_url`, `repvue_score`, `ratings_count`, `average_rating`, `verified_ratings_count`, `verified_ratings_percent`, `funding_source`, `size`, `active_jobs_count`, `has_reviews`, `has_active_jobs`, `published_status`, `last_headcount`, `logo`, `fka`, `top_percent`, `customer_claimed`, `show_job_ads`, `show_performance_metrics`, `benefits_active`, `culture_active`, `free_preview`, `indexable`, `indexable_company_salaries`, `medical`, `aged`, `published`
+  - Reviews: `id`, `slug`, `body`, `created_at`, `avatar_color`, `pinned`, `upvotes`, `vote_value`, `reviewer_role_tag`, `reviewer_location_tag`, `rating_verified`, `content_categories` (nested `id`, `category`), `followup_question`, `followup_answer`, `response`, `prompt` (nested `category`, `value`, `change`), `rating` (nested `id`, `average_metric_rating`, `created_at`, `type`, `user_color`, `user_status`)
+- **Field count**: 33+ company fields, 17+ review fields
+- **Works with**: `gotScraping` — plain HTTP with header generation
 
 ## Why this source was selected
 
-RepVue does not expose a stable public REST or GraphQL review endpoint in normal page traffic. The live site serves review data through Next.js Flight payloads after a Vercel security checkpoint. Direct unauthenticated HTTP requests to the page returned the Vercel checkpoint instead of review data, while Playwright-loaded pages consistently exposed the structured review payload.
+- **Direct HTTP works**: `gotScraping` with proper header generation (Firefox 120+, Windows desktop) bypasses Vercel edge security
+- **No browser needed**: Eliminates Playwright entirely, reducing Docker image size, memory, and startup time
+- **Rich data**: 50 reviews per page with all company metadata and nested review fields
+- **Stable**: SSR Flight payload is always present on review page responses
 
 ## Rejected candidates
 
-- URLScan-style public API candidates: No richer public JSON endpoint was surfaced for review data
-- `?_rsc=...` prefetch requests: They were available, but the observed prefetch responses were metadata-only or route-prefetch payloads rather than a stable full review dataset
-- JSON-LD alone: Useful for detail-page fallback, but too shallow compared with the full review payload
-- HTML selectors: Rejected to avoid brittle markup parsing
+- **URLScan / public API**: No public REST or GraphQL endpoint found for review data
+- **Browser-based Playwright**: Returns 429 due to Vercel challenge detection; also slower and heavier
+- **Pagination via `?page=N`**: Returns page HTML but without review Flight data — reviews are client-fetched beyond page 1
 
 ## Runtime decision
 
-- The actor stays browser-assisted because RepVue blocks direct plain HTTP access with the Vercel checkpoint
-- Extraction stays data-payload based, not selector based: Playwright loads the page, then the actor parses the structured Next.js Flight payload instead of scraping DOM text
+- **No Playwright**: `gotScraping` with `headerGeneratorOptions` for Firefox/Windows fingerprint consistently returns 200
+- **Flight payload extraction**: Parse `self.__next_f.push(...)` from the HTML to extract structured company + reviews JSON
+- **Per-URL limit**: Each URL returns ~50 reviews max. `results_wanted` caps the total across all URLs.

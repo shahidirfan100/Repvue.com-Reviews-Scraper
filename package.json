@@ -14,9 +14,7 @@
   },
   "dependencies": {
     "apify": "^3.7.2",
-    "cheerio": "^1.2.0",
-    "crawlee": "^3.16.0",
-    "playwright": "1.59.1"
+    "got-scraping": "^4.1.0"
   },
   "devDependencies": {
     "@apify/eslint-config": "^2.0.0",

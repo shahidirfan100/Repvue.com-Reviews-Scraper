@@ -9,6 +9,7 @@ Extract RepVue company review data in a structured, reusable format. Collect pub
 - **Review enrichment** - Return reviewer role, location tag, verification status, follow-up prompts, and category tags alongside each review.
 - **Flexible URL handling** - Accept company overview URLs, review listing URLs, and direct review detail URLs.
 - **Clean dataset output** - Omit null and empty values so exported datasets stay compact and production friendly.
+- **Fast and lightweight** - Direct data extraction without a browser, reducing runtime and memory usage.
 
 ## Use Cases
 
@@ -32,7 +33,6 @@ Send structured review records into spreadsheets, BI tools, data warehouses, and
 |-----------|------|----------|---------|-------------|
 | `urls` | Array | Yes | See prefill | One or more RepVue URLs to process. Supports company overview URLs, review listing URLs, and direct review detail URLs. |
 | `results_wanted` | Integer | No | `20` | Maximum number of review records to save across the whole run. |
-| `max_pages` | Integer | No | `1` | Forward-compatible safety cap for future multi-page review payloads. |
 | `proxyConfiguration` | Object | No | `{"useApifyProxy": true, "apifyProxyGroups": ["RESIDENTIAL"]}` | Proxy settings for more reliable collection. |
 
 ---
@@ -147,27 +147,24 @@ Collect reviews across multiple companies in one run:
   "company_name": "SolarWinds",
   "company_industry": "Software",
   "company_website": "https://www.solarwinds.com/",
-  "company_average_rating": "3.0",
-  "company_repvue_score": "74.43",
-  "company_ratings_count": 422,
-  "company_verified_ratings_count": 380,
-  "company_verified_ratings_percent": 90.05,
-  "review_id": 122457,
-  "review_slug": "solarwinds-review-8cyidtf1",
-  "review_url": "https://www.repvue.com/companies/Solarwinds/reviews/solarwinds-review-8cyidtf1",
-  "review_body": "New Ownership cut commission in half and raised prices on existing customers by 400%. Existing customers feel squeezed and don’t want to expand.",
-  "review_created_at": "2026-06-01T23:41:47.623+00:00",
-  "reviewer_role_tag": "Account Executive",
+  "company_average_rating": "2.9",
+  "company_repvue_score": "73.82",
+  "company_ratings_count": 428,
+  "company_verified_ratings_count": 387,
+  "company_verified_ratings_percent": 90.42,
+  "review_id": 126886,
+  "review_slug": "solarwinds-review-auznolsx",
+  "review_url": "https://www.repvue.com/companies/Solarwinds/reviews/solarwinds-review-auznolsx",
+  "review_body": "I enjoy this role overall. The pay is far and the culture is more casual",
+  "review_created_at": "2026-06-23T14:11:42.201+00:00",
+  "reviewer_role_tag": "Account Manager",
   "reviewer_location_tag": "US",
   "rating_verified": true,
-  "rating_average_metric_rating": 2.2857142857142856,
+  "rating_average_metric_rating": 4,
   "rating_user_status": "Current Employee",
-  "followup_question": "How do those price hikes typically affect your ability to get renewals or upsells across the line?",
-  "prompt_category": "Percent of Team Members Who Hit Quota",
-  "prompt_value": 20,
-  "prompt_change": 10,
+  "followup_question": "What does a more casual culture actually look like in your day-to-day workflow?",
   "content_categories": [
-    "Incentive Compensation & Quota",
+    "Base Compensation",
     "Culture and Leadership"
   ]
 }
@@ -234,10 +231,6 @@ Yes. Use `results_wanted` to cap the number of saved review records across the r
 ### Does the actor deduplicate reviews?
 
 Yes. Duplicate review slugs are skipped automatically within the same run.
-
-### Why is `max_pages` set to `1` by default?
-
-The current public review payload is exposed as a single page per company URL, so `1` is the safest default.
 
 ---
 

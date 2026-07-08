@@ -1,20 +1,9 @@
 import { Actor, log } from 'apify';
-import { Dataset, PlaywrightCrawler } from 'crawlee';
-import { firefox } from 'playwright';
+import { gotScraping } from 'got-scraping';
 
 const DEFAULT_RESULTS_WANTED = 20;
-const DEFAULT_MAX_PAGES = 1;
-const USER_AGENTS = [
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:147.0) Gecko/20100101 Firefox/147.0',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 15.7; rv:147.0) Gecko/20100101 Firefox/147.0',
-    'Mozilla/5.0 (X11; Linux x86_64; rv:147.0) Gecko/20100101 Firefox/147.0',
-];
 
 await Actor.init();
-
-function getRandomUserAgent() {
-    return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-}
 
 function ensureArray(value) {
     if (!value) return [];
@@ -143,135 +132,140 @@ function buildReviewRecord({ company, review, requestInfo }) {
     return cleanupValue(record);
 }
 
-async function extractRepvuePayload(page, requestInfo) {
-    return page.evaluate((context) => {
-        function extractJsonBlock(text, marker, openChar, closeChar) {
-            const start = text.indexOf(marker);
-            if (start < 0) return null;
+function extractJsonBlock(text, marker, openChar, closeChar) {
+    const start = text.indexOf(marker);
+    if (start < 0) return null;
 
-            let depth = 0;
-            let inString = false;
-            let escaped = false;
-            let end = -1;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
 
-            for (let i = start + marker.length - 1; i < text.length; i++) {
-                const char = text[i];
+    for (let i = start + marker.length - 1; i < text.length; i++) {
+        const char = text[i];
 
-                if (escaped) {
-                    escaped = false;
-                    continue;
-                }
-
-                if (char === '\\') {
-                    escaped = true;
-                    continue;
-                }
-
-                if (char === '"') {
-                    inString = !inString;
-                    continue;
-                }
-
-                if (inString) continue;
-
-                if (char === openChar) depth++;
-                if (char === closeChar) depth--;
-
-                if (depth === 0 && char === closeChar) {
-                    end = i;
-                    break;
-                }
-            }
-
-            if (end === -1) return null;
-            return text.slice(start + marker.length - 1, end + 1);
+        if (escaped) {
+            escaped = false;
+            continue;
         }
 
-        const pushed = [];
-        for (const script of Array.from(document.scripts)) {
-            const text = script.textContent || '';
-            if (!text.includes('self.__next_f.push')) continue;
-
-            try {
-                // RepVue serializes the Flight payload as executable push calls.
-                // Replaying them into a local array yields the structured data without DOM scraping.
-                // eslint-disable-next-line no-new-func
-                new Function('self', text)({
-                    __next_f: {
-                        push: (value) => pushed.push(value),
-                    },
-                });
-            } catch {
-                // Ignore unrelated inline scripts.
-            }
+        if (char === '\\') {
+            escaped = true;
+            continue;
         }
 
-        const joined = pushed
-            .filter((value) => Array.isArray(value) && typeof value[1] === 'string')
-            .map((value) => value[1])
-            .join('');
-
-        const reviewsText = extractJsonBlock(joined, '"reviews":[', '[', ']');
-        const companyText = extractJsonBlock(joined, '"company":{', '{', '}');
-
-        if (!reviewsText || !companyText) {
-            return {
-                ok: false,
-                title: document.title,
-                scriptCount: document.scripts.length,
-            };
+        if (char === '"') {
+            inString = !inString;
+            continue;
         }
 
-        const reviews = JSON.parse(reviewsText);
-        const company = JSON.parse(companyText);
-        const filteredReviews = context.reviewSlug
-            ? reviews.filter((review) => review.slug === context.reviewSlug)
-            : reviews;
+        if (inString) continue;
 
-        return {
-            ok: true,
-            company,
-            reviews: filteredReviews,
-            pageTitle: document.title,
-        };
-    }, requestInfo);
-}
+        if (char === openChar) depth++;
+        if (char === closeChar) depth--;
 
-async function maybeAcceptCookies(page) {
-    const acknowledgeButton = page.getByRole('button', { name: /acknowledge|accept cookies/i }).first();
-    try {
-        if (await acknowledgeButton.isVisible({ timeout: 1000 })) {
-            await acknowledgeButton.click({ timeout: 3000 });
+        if (depth === 0 && char === closeChar) {
+            end = i;
+            break;
         }
-    } catch {
-        // Cookie banner is optional and not required for extraction.
     }
+
+    if (end === -1) return null;
+    return text.slice(start + marker.length - 1, end + 1);
 }
 
-async function detectReviewWall(page) {
-    const bannerText = await page
-        .locator('text=/Read\\s+\\d+\\s+more reviews?/i')
-        .first()
-        .textContent()
-        .catch(() => null);
+function parseFlightPayload(html) {
+    const regex = /self\.__next_f\.push\(\[.*?\]\)/gs;
+    const matches = html.matchAll(regex);
+    const pushed = [];
 
-    const bannerMatch = bannerText?.match(/Read\s+(\d+)\s+more reviews?/i);
-    if (bannerMatch) return Number(bannerMatch[1]);
-
-    return page.evaluate(() => {
-        const candidates = [
-            document.body?.innerText || '',
-            document.body?.textContent || '',
-            ...Array.from(document.querySelectorAll('*')).map((element) => element.textContent || ''),
-        ];
-
-        for (const text of candidates) {
-            const match = text.match(/Read\s+(\d+)\s+more reviews?/i);
-            if (match) return Number(match[1]);
+    for (const match of matches) {
+        try {
+            const str = match[0].substring('self.__next_f.push('.length, match[0].length - 1);
+            const value = JSON.parse(str);
+            pushed.push(value);
+        } catch {
+            // Skip malformed push calls
         }
+    }
 
-        return 0;
-    });
+    const joined = pushed
+        .filter((v) => Array.isArray(v) && typeof v[1] === 'string')
+        .map((v) => v[1])
+        .join('');
+
+    const reviewsText = extractJsonBlock(joined, '"reviews":[', '[', ']');
+    const companyText = extractJsonBlock(joined, '"company":{', '{', '}');
+
+    if (!reviewsText || !companyText) {
+        return { ok: false };
+    }
+
+    const reviews = JSON.parse(reviewsText);
+    const company = JSON.parse(companyText);
+
+    return { ok: true, company, reviews };
+}
+
+async function fetchRepvuePage(targetUrl, proxyUrl) {
+    const MAX_RETRIES = 3;
+    let lastError;
+
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+            const response = await gotScraping({
+                url: targetUrl,
+                proxyUrl,
+                headerGeneratorOptions: {
+                    browsers: [{ name: 'firefox', minVersion: 120 }],
+                    devices: ['desktop'],
+                    operatingSystems: ['windows'],
+                },
+                timeout: { request: 30000 },
+            });
+
+            if (response.statusCode === 429) {
+                if (attempt < MAX_RETRIES) {
+                    const delay = Math.min(5000 * attempt, 15000);
+                    log.warning(`Rate limited (429) on ${targetUrl}. Retrying in ${delay}ms (attempt ${attempt}/${MAX_RETRIES})`);
+                    await new Promise((resolve) => { setTimeout(resolve, delay); });
+                    continue;
+                }
+                throw new Error(`HTTP 429 for ${targetUrl} after ${MAX_RETRIES} attempts`);
+            }
+
+            if (response.statusCode !== 200) {
+                throw new Error(`HTTP ${response.statusCode} for ${targetUrl}`);
+            }
+
+            if (response.body.includes('Vercel Security')) {
+                if (attempt < MAX_RETRIES) {
+                    const delay = Math.min(5000 * attempt, 15000);
+                    log.warning(`Vercel challenge on ${targetUrl}. Retrying in ${delay}ms (attempt ${attempt}/${MAX_RETRIES})`);
+                    await new Promise((resolve) => { setTimeout(resolve, delay); });
+                    continue;
+                }
+                throw new Error(`Vercel security challenge blocked access to ${targetUrl} after ${MAX_RETRIES} attempts`);
+            }
+
+            const payload = parseFlightPayload(response.body);
+
+            if (!payload.ok) {
+                throw new Error(`RepVue Flight payload not found in ${targetUrl}. Page length: ${response.body.length}`);
+            }
+
+            return payload;
+        } catch (err) {
+            lastError = err;
+            if (attempt < MAX_RETRIES && !err.message.includes('after ')) {
+                const delay = Math.min(5000 * attempt, 15000);
+                log.warning(`Attempt ${attempt}/${MAX_RETRIES} failed for ${targetUrl}: ${err.message}. Retrying in ${delay}ms`);
+                await new Promise((resolve) => { setTimeout(resolve, delay); });
+            }
+        }
+    }
+
+    throw lastError;
 }
 
 let runSucceeded = false;
@@ -281,120 +275,68 @@ try {
     const rawUrls = normalizeInputUrls(input);
     const normalizedTargets = rawUrls.map(normalizeRepvueUrl);
     const resultsWantedRaw = input.results_wanted ?? input.resultsWanted;
-    const maxPagesRaw = input.max_pages ?? input.maxPages;
     const resultsWanted = Number.isFinite(Number(resultsWantedRaw))
         ? Math.max(1, Number(resultsWantedRaw))
         : DEFAULT_RESULTS_WANTED;
-    const maxPages = Number.isFinite(Number(maxPagesRaw))
-        ? Math.max(1, Number(maxPagesRaw))
-        : DEFAULT_MAX_PAGES;
     const proxyConfiguration = input.proxyConfiguration
         ? await Actor.createProxyConfiguration(input.proxyConfiguration)
         : undefined;
 
-    if (maxPages > 1) {
-        log.info('RepVue currently exposes one public review payload per URL. "max_pages" is accepted as a forward-compatible safety cap.');
-    }
-
     const seenReviewSlugs = new Set();
-    const lockedReviewCounts = [];
     let savedCount = 0;
 
-    const crawler = new PlaywrightCrawler({
-        launchContext: {
-            launcher: firefox,
-            launchOptions: {
-                headless: true,
-            },
-            userAgent: getRandomUserAgent(),
-        },
-        proxyConfiguration,
-        maxConcurrency: 1,
-        maxRequestRetries: 2,
-        navigationTimeoutSecs: 45,
-        requestHandlerTimeoutSecs: 90,
-        async requestHandler({ page, request }) {
-            if (savedCount >= resultsWanted) return;
+    for (const target of normalizedTargets) {
+        if (savedCount >= resultsWanted) break;
 
-            await maybeAcceptCookies(page);
-            await page.waitForLoadState('domcontentloaded');
-            await page.waitForFunction(
-                () => Array.from(document.scripts).some((script) => {
-                    const text = script.textContent || '';
-                    return text.includes('average_metric_rating') || text.includes('company_name');
-                }),
-                { timeout: 30000 },
+        log.info(`Fetching reviews from ${target.targetUrl}`);
+
+        const proxyUrl = proxyConfiguration
+            ? await proxyConfiguration.newUrl()
+            : undefined;
+
+        const payload = await fetchRepvuePage(target.targetUrl, proxyUrl);
+
+        if (target.reviewSlug) {
+            payload.reviews = payload.reviews.filter(
+                (review) => review.slug === target.reviewSlug,
             );
+        }
 
-            const extracted = await extractRepvuePayload(page, request.userData);
-            if (!extracted.ok) {
-                throw new Error(`RepVue payload not found for ${request.url}. Title: ${extracted.title || extracted.pageTitle || 'unknown'}`);
+        log.info(
+            `RepVue exposed ${payload.reviews.length} reviews for ${target.targetUrl}`,
+        );
+
+        const items = [];
+
+        for (const review of payload.reviews) {
+            if (savedCount >= resultsWanted) break;
+            if (!review?.slug || seenReviewSlugs.has(review.slug)) continue;
+
+            const record = buildReviewRecord({
+                company: payload.company,
+                review,
+                requestInfo: target,
+            });
+
+            if (record) {
+                seenReviewSlugs.add(review.slug);
+                items.push(record);
+                savedCount++;
             }
+        }
 
-            const lockedReviews = await detectReviewWall(page);
-            if (lockedReviews > 0) {
-                lockedReviewCounts.push({
-                    url: request.userData.targetUrl,
-                    lockedReviews,
-                });
-                log.warning(`RepVue is gating ${lockedReviews} additional reviews behind unlock wall for ${request.userData.targetUrl}`);
-            }
-
-            if (!request.userData.reviewSlug) {
-                log.info(`RepVue exposed ${extracted.reviews.length} public reviews for ${request.userData.targetUrl}`);
-            }
-
-            const items = [];
-            for (const review of extracted.reviews) {
-                if (savedCount >= resultsWanted) break;
-                if (!review?.slug || seenReviewSlugs.has(review.slug)) continue;
-
-                const record = buildReviewRecord({
-                    company: extracted.company,
-                    review,
-                    requestInfo: request.userData,
-                });
-
-                if (record) {
-                    seenReviewSlugs.add(review.slug);
-                    items.push(record);
-                    savedCount++;
-                }
-            }
-
-            if (items.length) {
-                await Dataset.pushData(items);
-                log.info(`Saved ${items.length} reviews from ${request.userData.targetUrl}. Total: ${savedCount}/${resultsWanted}`);
-            } else {
-                log.warning(`No new reviews were saved for ${request.userData.targetUrl}`);
-            }
-        },
-        failedRequestHandler({ request }, error) {
-            log.error(`Failed to process ${request.url}: ${error.message}`);
-        },
-    });
-
-    const startRequests = normalizedTargets.map((target) => ({
-        url: target.targetUrl,
-        userData: target,
-    }));
-
-    await crawler.run(startRequests);
+        if (items.length) {
+            await Actor.pushData(items);
+            log.info(
+                `Saved ${items.length} reviews from ${target.targetUrl}. Total: ${savedCount}/${resultsWanted}`,
+            );
+        } else {
+            log.warning(`No new reviews were saved for ${target.targetUrl}`);
+        }
+    }
 
     if (savedCount === 0) {
         throw new Error('The actor finished without extracting any reviews.');
-    }
-
-    if (savedCount < resultsWanted) {
-        const totalLockedReviews = lockedReviewCounts.reduce((sum, entry) => sum + entry.lockedReviews, 0);
-        if (totalLockedReviews > 0) {
-            const wallSummary = lockedReviewCounts
-                .map((entry) => `${entry.url} (${entry.lockedReviews} locked)`)
-                .join(', ');
-            const warningMessage = `Saved ${savedCount}/${resultsWanted} reviews. Additional reviews are locked behind RepVue's unlock wall: ${wallSummary}.`;
-            log.warning(warningMessage);
-            await Actor.setStatusMessage(warningMessage);
-        }
     }
 
     log.info(`Extraction complete. Saved ${savedCount} review records.`);
@@ -402,9 +344,8 @@ try {
 } catch (error) {
     log.error(error.message);
     await Actor.fail(error.message);
-    throw error;
 } finally {
     if (runSucceeded) {
-    await Actor.exit();
+        await Actor.exit();
     }
 }
