@@ -1,10 +1,41 @@
 import { Actor, log } from 'apify';
-import { gotScraping } from 'got-scraping';
+import { Impit } from 'impit';
 
 const DEFAULT_RESULTS_WANTED = 20;
-const API_PER_PAGE = 100;
+const API_BASE = 'https://api.repvue.com/api';
+const API_RETRIES = 3;
+const BATCH_SIZE = 25;
 
 await Actor.init();
+
+const client = new Impit({ browser: 'chrome', timeout: 20000 });
+
+async function apiGet(path) {
+    const url = `${API_BASE}${path}`;
+
+    for (let attempt = 1; ; attempt++) {
+        const response = await client.fetch(url);
+
+        if (response.ok) {
+            try {
+                return await response.json();
+            } catch {
+                throw new Error(`RepVue API returned invalid JSON for ${url}`);
+            }
+        }
+
+        // 429 is the only retryable status; everything else is a contract error.
+        if (response.status !== 429 || attempt >= API_RETRIES) {
+            throw new Error(`RepVue API returned ${response.status} for ${url}`);
+        }
+
+        const retryAfterMs = Number(response.headers.get('retry-after')) * 1000 || attempt * 2000;
+        log.warning(`Rate limited (429) on ${url}. Retrying in ${retryAfterMs} ms.`);
+        await new Promise((resolve) => {
+            setTimeout(resolve, Math.min(retryAfterMs, 10000));
+        });
+    }
+}
 
 function ensureArray(value) {
     if (!value) return [];
@@ -151,58 +182,77 @@ try {
         if (savedCount >= resultsWanted) break;
 
         const slug = target.companySlug;
-        log.info(`Fetching company data for ${slug}`);
 
-        const companyResp = await gotScraping({
-            url: `https://api.repvue.com/api/companies/${slug}`,
-            timeout: { request: 15000 },
-        });
-        const company = JSON.parse(companyResp.body);
+        const company = await apiGet(`/companies/${encodeURIComponent(slug)}`);
 
-        log.info(`Fetching reviews for ${slug}`);
-        let page = 1;
-        let totalAvailable = 0;
+        // The public reviews list is capped at 3 records and ignores page/per_page for
+        // anonymous callers, so it is only used as a seed. Each review detail returns
+        // three related reviews, which lets us walk the full review set.
+        const queue = [];
+        const queued = new Set();
 
-        while (page > 0 && savedCount < resultsWanted) {
-            const reviewsResp = await gotScraping({
-                url: `https://api.repvue.com/api/companies/${slug}/reviews?per_page=${API_PER_PAGE}&page=${page}`,
-                timeout: { request: 15000 },
-            });
-            const data = JSON.parse(reviewsResp.body);
-            const reviews = data.reviews || [];
-            const meta = data.meta || {};
+        const enqueue = (reviewSlug) => {
+            if (!reviewSlug || queued.has(reviewSlug) || seenReviewSlugs.has(reviewSlug)) return;
+            queued.add(reviewSlug);
+            queue.push(reviewSlug);
+        };
 
-            if (page === 1) {
-                totalAvailable = meta.total_count || reviews.length;
-                log.info(`Found ${totalAvailable} total reviews for ${slug}`);
+        if (target.reviewSlug) {
+            log.info(`Fetching review ${target.reviewSlug} for ${slug}`);
+            enqueue(target.reviewSlug);
+        } else {
+            log.info(`Fetching reviews for ${slug}`);
+            const list = await apiGet(`/companies/${encodeURIComponent(slug)}/reviews`);
+            const totalAvailable = list.meta?.total_count ?? (list.reviews || []).length;
+            log.info(`Found ${totalAvailable} total reviews for ${slug}`);
+            for (const review of list.reviews || []) enqueue(review.slug);
+        }
+
+        const maxDetailRequests = resultsWanted * 2 + 10;
+        let detailRequests = 0;
+        let batch = [];
+
+        while (queue.length && savedCount < resultsWanted && detailRequests < maxDetailRequests) {
+            const reviewSlug = queue.shift();
+            if (seenReviewSlugs.has(reviewSlug)) continue;
+
+            detailRequests++;
+            let detail;
+            try {
+                detail = await apiGet(
+                    `/companies/${encodeURIComponent(slug)}/reviews/${encodeURIComponent(reviewSlug)}`,
+                );
+            } catch (error) {
+                // One bad review must not kill the whole run.
+                log.warning(`Skipping review ${reviewSlug}: ${error.message}`);
+                continue;
             }
 
-            let unfiltered = reviews;
-            if (target.reviewSlug) {
-                unfiltered = reviews.filter((r) => r.slug === target.reviewSlug);
+            if (!detail?.slug) continue;
+
+            const record = buildReviewRecord({ company, review: detail, requestInfo: target });
+            seenReviewSlugs.add(detail.slug);
+            batch.push(record);
+            savedCount++;
+
+            for (const related of detail.extra_reviews || []) enqueue(related.slug);
+
+            if (batch.length >= BATCH_SIZE || savedCount >= resultsWanted) {
+                await Actor.pushData(batch);
+                log.info(`Saved ${savedCount}/${resultsWanted} reviews from ${slug}.`);
+                batch = [];
             }
+        }
 
-            const items = [];
+        if (batch.length) {
+            await Actor.pushData(batch);
+            log.info(`Saved ${savedCount}/${resultsWanted} reviews from ${slug}.`);
+        }
 
-            for (const review of unfiltered) {
-                if (savedCount >= resultsWanted) break;
-                if (!review?.slug || seenReviewSlugs.has(review.slug)) continue;
-
-                const record = buildReviewRecord({ company, review, requestInfo: target });
-                if (record) {
-                    seenReviewSlugs.add(review.slug);
-                    items.push(record);
-                    savedCount++;
-                }
-            }
-
-            if (items.length) {
-                await Actor.pushData(items);
-                log.info(`Saved ${items.length} reviews from ${slug} page ${page}. Total: ${savedCount}/${resultsWanted}`);
-            }
-
-            if (reviews.length < API_PER_PAGE || savedCount >= resultsWanted) break;
-            page = meta.next_page || (page + 1);
+        if (savedCount < resultsWanted && detailRequests >= maxDetailRequests) {
+            log.warning(
+                `Stopped ${slug} after ${detailRequests} review requests without reaching ${resultsWanted} results.`,
+            );
         }
     }
 

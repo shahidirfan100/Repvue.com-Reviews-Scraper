@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "apify": "^3.7.2",
-    "got-scraping": "^4.1.0"
+    "impit": "^0.14.9"
   },
   "devDependencies": {
     "@apify/eslint-config": "^2.0.0",
