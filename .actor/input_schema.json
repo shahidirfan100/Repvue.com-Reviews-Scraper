@@ -14,7 +14,8 @@
       ],
       "items": {
         "type": "string"
-      }
+      },
+      "default": ["https://www.repvue.com/companies/Solarwinds/reviews"]
     },
     "results_wanted": {
       "title": "Results wanted",
@@ -22,7 +23,6 @@
       "description": "Maximum number of review records to save across the run.",
       "minimum": 1,
       "default": 20,
-      "prefill": 20,
       "editor": "number"
     },
     "max_pages": {
@@ -31,7 +31,6 @@
       "description": "Forward-compatible safety cap for future multi-page review payloads.",
       "minimum": 1,
       "default": 1,
-      "prefill": 1,
       "editor": "number"
     },
     "proxyConfiguration": {
@@ -44,8 +43,6 @@
       }
     }
   },
-  "required": [
-    "urls"
-  ],
+  "required": [],
   "additionalProperties": false
 }
